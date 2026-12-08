@@ -1,0 +1,17 @@
+\begin{tabular}{lcccccc}
+\toprule
+ & \multicolumn{3}{c}{$r=4$ ($\rho_B=0.42$)} & \multicolumn{3}{c}{$r=8$ ($\rho_B=0.71$)} \\
+\cmidrule(lr){2-4}\cmidrule(lr){5-7}
+Method & A & B & rest & A & B & rest \\
+\midrule
+Gradient & 0.21 & 0.08 & 0.71 & 0.17 & 0.11 & 0.72 \\
+SmoothGrad & 0.14 & 0.06 & 0.79 & 0.11 & 0.12 & 0.77 \\
+Grad $\times$ Input & 0.21 & 0.08 & 0.71 & 0.17 & 0.11 & 0.72 \\
+Integrated Grad. & 0.32 & 0.09 & 0.60 & 0.25 & 0.12 & 0.63 \\
+GradientSHAP & 0.28 & 0.09 & 0.63 & 0.22 & 0.12 & 0.67 \\
+Grad-CAM & 0.22 & 0.28 & 0.50 & 0.13 & 0.39 & 0.48 \\
+Occlusion & 0.30 & 0.30 & 0.40 & 0.16 & 0.43 & 0.40 \\
+\midrule
+Uniform map & 0.06 & 0.06 & 0.88 & 0.06 & 0.06 & 0.88 \\
+\bottomrule
+\end{tabular}

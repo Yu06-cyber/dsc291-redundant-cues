@@ -1,0 +1,15 @@
+\begin{tabular}{lcccccccc}
+\toprule
+ & \multicolumn{5}{c}{Split between the two cues ($s_B$ against $\rho_B$)} & Ignored cue & Union & Amp.-corr. \\
+\cmidrule(lr){2-6}\cmidrule(lr){7-7}\cmidrule(lr){8-8}\cmidrule(lr){9-9}
+Method & MAE $\downarrow$ & MAE, mixed $\downarrow$ & Bias, mixed & Spearman $\uparrow$ & Dom.\ cue $\uparrow$ & Density $\downarrow$ & Attr\% & MAE $\downarrow$ \\
+\midrule
+Gradient & 0.119 & 0.184 & $-0.170$ & 0.985 & 0.82 & 0.11 & 0.29 & 0.092 \\
+SmoothGrad & 0.112 & 0.126 & $-0.116$ & 0.982 & 0.94 & 0.33 & 0.22 & 0.112 \\
+Grad $\times$ Input & 0.123 & 0.184 & $-0.169$ & 0.986 & 0.82 & 0.13 & 0.29 & 0.089 \\
+Integrated Gradients & 0.136 & 0.238 & $-0.237$ & 0.989 & 0.79 & 0.05 & 0.36 & \textbf{0.041} \\
+GradientSHAP & 0.127 & 0.210 & $-0.206$ & 0.986 & 0.81 & 0.08 & 0.37 & 0.065 \\
+Grad-CAM & 0.059 & 0.106 & $+0.106$ & \textbf{0.993} & 0.96 & \textbf{0.02} & 0.46 & 0.175 \\
+Occlusion & \textbf{0.033} & \textbf{0.053} & $+0.047$ & 0.990 & \textbf{1.00} & 0.08 & 0.63 & 0.149 \\
+\bottomrule
+\end{tabular}

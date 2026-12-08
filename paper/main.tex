@@ -1,0 +1,503 @@
+\documentclass{article}
+
+\usepackage[T1]{fontenc}
+\usepackage{microtype}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{hyperref}
+\newcommand{\theHalgorithm}{\arabic{algorithm}}
+
+\usepackage[accepted]{icml2024}
+
+\usepackage{amsmath}
+\usepackage{amssymb}
+
+% The style file prints a venue notice at the bottom of the first page.
+% This is a course project, so the notice says that instead.
+\makeatletter
+\renewcommand{\Notice@String}{Final project for DSC 291, Interpretability and
+Explainability in Machine Learning, UC San Diego, Fall 2026.}
+\makeatother
+
+\newcommand{\aA}{\alpha_A}
+\newcommand{\aB}{\alpha_B}
+
+\icmltitlerunning{Feature Attribution Under Redundant Cues}
+
+\begin{document}
+
+\twocolumn[
+\icmltitle{Who Gets the Credit? Feature Attribution When Two Cues Encode the Same Label}
+
+\begin{icmlauthorlist}
+\icmlauthor{Yu Han}{ucsd}
+\end{icmlauthorlist}
+
+\icmlaffiliation{ucsd}{University of California San Diego}
+\icmlcorrespondingauthor{Yu Han}{yuh162@ucsd.edu}
+
+\icmlkeywords{feature attribution, saliency maps, shortcut learning, interpretability}
+
+\vskip 0.3in
+]
+
+\printAffiliationsAndNotice{}
+
+\begin{abstract}
+Ground-truth benchmarks for feature attribution plant one cue and ask whether
+attribution lands on it, but real shortcuts often come in pairs, and then the
+data do not say which cue a model uses. I extend the label-reassignment
+benchmark of \citet{zhou2022feature} to two redundant cues, a watermark and a
+tint that both encode the label, and train 88 small ResNets on relabeled
+CIFAR-10 images while varying the relative strength of the cues. Because the
+cues are synthetic, I can flip each one and measure how much every model
+relies on it: models move smoothly from using only the watermark to using
+only the tint, and models with identical accuracy differ in the mixture.
+Seven attribution methods are then scored on how they divide attribution
+between the cues; all of them rank models correctly (Spearman $\geq 0.98$)
+and put little attribution on a cue the model ignores. The split itself is
+another matter: five gradient-based methods under-credit the tint by 0.12 to
+0.24 when both cues are in use, and four of them name the wrong cue as
+dominant for about one model in five, while Occlusion and Grad-CAM track the
+split closely. Attr\% on the union of the cues does not reveal any of this.
+\end{abstract}
+
+\section{Introduction}
+
+Feature attribution methods assign each input feature a score for its
+importance to a prediction. A common use is debugging: if a saliency map
+lights up on a hospital watermark, the model has probably learned a shortcut.
+This use assumes that the map points at the features the model depends on,
+and the assumption is hard to test because we rarely know which features a
+trained network uses.
+
+\citet{zhou2022feature} give a way to know. They reassign labels at random,
+so that the original image content no longer predicts the label, and then
+plant a cue that encodes the new label. A model that beats the resulting
+accuracy ceiling must use the cue, and the fraction of attribution that falls
+inside the cue's region (Attr\%) can be scored. With a single cue the ground
+truth is unique: there is one region that carries label information.
+
+Real shortcuts are seldom this tidy. A scanner can leave both a text marker
+and a color cast, and either one predicts the hospital. When two cues are
+each sufficient, the data no longer determine which one a model uses. The
+benchmark's guarantee still holds for the union of the two regions, but a
+practitioner who wants to remove a shortcut needs to know \emph{which} cue
+matters, and the union cannot say. This project takes up the
+``redundant cues'' idea from the course's list of follow-up projects for
+that paper: relabel as in \citet{zhou2022feature}, plant two cues that both
+encode the label, and ask how attribution is divided between them.
+
+The division can be checked because the cues can be intervened on. Since
+labels are random and the cues are synthetic, each cue can be flipped or
+removed without leaving the training distribution of the other pixels, and
+the change in the model's output measured. This gives, for every trained
+model, an interventional measurement of how much it relies on each cue. The
+question is then whether an attribution map splits its mass between the two
+cues the way the model splits its reliance.
+
+The findings are as follows.
+\begin{itemize}
+\setlength{\itemsep}{1pt}
+\item Trained models mix the cues. Reliance on the tint rises smoothly from
+0.05 to 1.00 with its relative strength, and equally accurate seeds differ
+in the mixture (Section~\ref{sec:models}).
+\item All seven attribution methods order models correctly and give little
+attribution to a cue the model ignores (Section~\ref{sec:ignored}).
+\item The size of the split is wrong for the pixel-level gradient methods:
+their attribution share for the tint stays below 0.45 while the measured
+reliance goes from 0.2 to 0.8. Occlusion and Grad-CAM are much closer
+(Section~\ref{sec:split}).
+\item The union Attr\% of \citet{zhou2022feature} is flat across these
+models and does not show which method gets the split right
+(Section~\ref{sec:union}).
+\end{itemize}
+
+\section{Background and Related Work}
+
+\textbf{Ground truth for attributions.} Benchmarks with planted features go
+back to BAM \citep{yang2019benchmarking} and the debugging tests of
+\citet{adebayo2020debugging}, which add a cue correlated with the label and
+assume the model uses it. \citet{zhou2022feature} remove the assumption with
+label reassignment, and \citet{kim2022sanity} and
+\citet{zhang2023attributionlab} control the model's reasoning more directly.
+\citet{bastings2022shortcuts} apply a similar protocol to text. Sanity checks
+\citep{adebayo2018sanity} and removal-based metrics \citep{hooker2019benchmark}
+evaluate attributions without ground truth. All of these score attribution
+against a single target. Section~5.4 of \citet{zhou2022feature} does consider
+two sources of information, the planted cue and partly informative original
+features, and compares saliency maps with the Shapley value of test accuracy.
+That reference is a dataset-level quantity for accuracy, while a saliency map
+explains one logit for one image. The reference used here is computed for the
+same scalar and the same input that the attribution explains.
+
+\textbf{Which cue does a network pick?} When several features predict the
+label, networks tend to rely on the one that is easiest to extract
+\citep{geirhos2020shortcut,shah2020pitfalls}. \citet{hermann2020shapes} and
+\citet{scimeca2022shortcut} train on data with redundant cues and show that
+the preferred cue depends on how easily each can be decoded, and
+\citet{geirhos2019imagenet} introduced cue-conflict images to read out the
+preference. I borrow the cue-conflict test and use relative cue strength as
+the knob that moves the preference.
+
+\section{Setup}
+
+\subsection{Data with two redundant cues}
+
+Images come from CIFAR-10 \citep{krizhevsky2009learning}: a fixed random
+subset of 10{,}000 training images and 2{,}000 test images at
+$32\times32$ resolution. The original labels are discarded, and every image
+receives a new binary label drawn uniformly at random. Two cues are then
+planted in disjoint $8\times8$ regions (Figure~\ref{fig:examples}), each
+covering 6.25\% of the image.
+
+\emph{Cue A (watermark)} is a checkerboard of $2\times2$-pixel cells with
+values $\pm1$, scaled by an amplitude $\aA$ and added to all three color
+channels of the top-left block. The sign of the pattern encodes the label.
+
+\emph{Cue B (tint)} changes hue in the bottom-right block. One half of the
+block is shifted towards red ($+\aB$ on the red channel, $-\aB$ on the blue
+channel) and the other half towards blue. Which half is red encodes the
+label.
+
+Pixel values are clipped to $[0,1]$ after the cues are added. Both classes
+are manipulated in both regions, so neither class is identified by the
+absence of a cue, and the two effective regions have equal area: a method
+that spreads attribution uniformly gives each cue the same share.
+
+In the \emph{redundant} conditions both cues encode the label in every
+training and test image. The tint amplitude is fixed at $\aB=0.2$ and the
+watermark amplitude is set to $\aA=\aB/r$ for nine ratios
+$r\in\{1, 2, 2.83, 4, 5.66, 8, 11.3, 16, 32\}$, so a larger $r$ means a
+relatively stronger cue B. Two \emph{control} conditions at $r=4$ keep both
+cues visible but make one of them independent of the label: in
+``B random'' only the watermark is informative, and in ``A random'' only the
+tint. In the controls the single-cue guarantee of \citet{zhou2022feature}
+applies and the correct split is known in advance.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/fig_examples.pdf}
+\caption{One test image with the cues planted at $r=4$ ($\aA=0.05$,
+$\aB=0.2$). In a cue-conflict image the two cues encode different labels.}
+\label{fig:examples}
+\end{figure}
+
+\subsection{Models}
+
+Every model is a small residual network \citep{he2016deep} with three
+residual blocks (32, 64 and 128 channels, 0.31M parameters), an $8\times8$
+final feature map, global average pooling and a linear layer with two
+outputs. Models are trained from scratch for 8 epochs with AdamW (peak
+learning rate $2\times10^{-3}$ on a one-cycle schedule, weight decay
+$10^{-4}$, batch size 128). Each condition is run with 8 seeds; the seed
+sets the random labels, the initialization and the batch order. This gives
+$11\times8=88$ models. Following \citet{zhou2022feature}, only models above
+95\% test accuracy are analyzed. A model trains in about 16 seconds on a
+laptop; the code and one result file per model are available at
+\url{https://github.com/Yu06-cyber/dsc291-redundant-cues}.
+
+\subsection{Measuring what a model uses}
+\label{sec:reliance}
+
+Let $m(x)$ be the logit margin of the labeled class over the other class.
+Three interventions on the test images describe each model.
+
+\emph{One cue removed.} The pixels of one cue region are restored to their
+original values, and accuracy is measured with only the other cue present.
+This shows whether each cue alone is sufficient for the model.
+
+\emph{Cue conflict.} Cue A is set to the label and cue B to the opposite
+label. The fraction of predictions that follow each cue shows which one wins
+when they disagree.
+
+\emph{Reliance share.} For a test image with label $y$, each cue can be left
+at its actual value or flipped to encode $1-y$. Treating the two cues as two
+players, let $v(S)$ be the margin when the cues in $S\subseteq\{A,B\}$ keep
+their actual value and the others are flipped. The Shapley value of cue B is
+\begin{equation}
+\phi_B=\tfrac12\bigl[v(\{B\})-v(\emptyset)\bigr]
+      +\tfrac12\bigl[v(\{A,B\})-v(\{A\})\bigr],
+\end{equation}
+and $\phi_A$ is defined symmetrically. The two values sum to
+$v(\{A,B\})-v(\emptyset)$, the full effect of the cues on the margin. The
+\emph{reliance on B} is $\rho_B=|\phi_B|/(|\phi_A|+|\phi_B|)$, averaged over
+test images. It is 0 when flipping B never moves the output and 1 when
+flipping A never does. With two players the Shapley value is exact and needs
+four forward passes per image.
+
+\subsection{Attribution methods and metrics}
+
+Seven methods are compared, all implemented directly in PyTorch: Gradient
+\citep{simonyan2013deep}, SmoothGrad \citep{smilkov2017smoothgrad} with 25
+samples and noise scale 0.15, Gradient $\times$ Input
+\citep{shrikumar2017learning}, Integrated Gradients
+\citep{sundararajan2017axiomatic} with a black baseline and 32 steps,
+GradientSHAP \citep{lundberg2017shap,erion2021improving} with 16 baselines
+drawn from other test images, Grad-CAM \citep{selvaraju2017gradcam} on the
+final feature map, and Occlusion \citep{zeiler2014visualizing} with
+$4\times4$ gray patches. Each method explains the margin $m(x)$ of the
+predicted class for 256 test images per model. Absolute attributions are
+summed over color channels to give one non-negative map per image.
+
+Let $M_A$, $M_B$ and $M$ be the attribution mass in region A, in region B and
+in the whole image. Two quantities are reported. The first is the metric of
+\citet{zhou2022feature} applied to the union of the two regions,
+$\text{Attr\%}=(M_A+M_B)/M$, for which uniform attribution scores 12.5\%;
+its two parts, $M_A/M$ and $M_B/M$, are also reported as Attr\% per cue. The
+second is the \emph{attribution share of B},
+\begin{equation}
+s_B=\frac{M_B}{M_A+M_B},
+\end{equation}
+averaged over images. A method divides credit correctly if $s_B$ matches
+$\rho_B$. Both are shares between the same two cues for the same scalar
+output, so they are directly comparable, and I report the mean absolute error
+(MAE) between them across models together with the Spearman rank correlation.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig_reliance.pdf}
+\caption{What the 72 models trained on redundant cues use (faint points:
+individual models, 8 seeds per ratio; lines: means). (a) Reliance on cue B,
+$\rho_B$. (b) Test accuracy with one cue region restored to the original
+pixels. (c) Fraction of cue-conflict predictions that follow each cue.}
+\label{fig:reliance}
+\end{figure*}
+
+\begin{table*}[t]
+\caption{Attribution methods scored on 88 models. \emph{Split}: agreement
+between attribution share $s_B$ and reliance $\rho_B$; ``mixed'' uses the 44
+models with $0.1<\rho_B<0.9$, and bias is the mean of $s_B-\rho_B$ there.
+\emph{Dom.\ cue}: fraction of the 77 models with $|\rho_B-0.5|>0.1$ whose
+larger attribution is on the cue relied on more. \emph{Ignored cue}:
+attribution density on a cue with reliance below 0.02 (uniform gives 1).
+\emph{Union}: Attr\% on both regions (uniform gives 0.125).
+\emph{Amp.-corr.}: MAE after weighting each region's mass by its cue
+amplitude (Section~\ref{sec:why}). Best values in bold.}
+\label{tab:methods}
+\centering
+\small
+\setlength{\tabcolsep}{5pt}
+\vskip 0.08in
+\input{tables/tab_methods.tex}
+\end{table*}
+
+\section{Results}
+
+All 88 models exceed 99.9\% test accuracy, so none is excluded. With both
+cues removed, accuracy is at chance, as the construction requires.
+
+\subsection{Models mix the two cues}
+\label{sec:models}
+
+Figure~\ref{fig:reliance} shows the three interventions for the redundant
+conditions. At $r=1$ the watermark dominates: mean reliance on the tint is
+0.05, and no cue-conflict prediction follows the tint. At $r=32$ the
+watermark is too faint to learn and reliance on the tint is 1.00. In between
+the transition is gradual. At $r=4$ either cue alone is sufficient (99.9\%
+accuracy with only A, 99.6\% with only B), reliance on the tint is 0.42, and
+the tint wins 18\% of cue conflicts. The models have learned both cues and
+combine them.
+
+The cue-conflict test alone would hide this. It is a majority vote, so it
+jumps from 1\% to 99\% between $r=2.83$ and $r=8$, while $\rho_B$ moves from
+0.30 to 0.71 over the same range. A winner-take-all reading of cue conflict
+overstates how exclusively a model uses its preferred cue.
+
+Seeds matter as well. At $r=2$ every model has 100\% test accuracy, yet
+reliance on the tint ranges from 0.06 to 0.29 and accuracy with only the tint
+left ranges from 82\% to 99.8\%. At $r=5.66$ the tint wins between 37\% and
+96\% of cue conflicts depending on the seed. These are equally accurate
+models of the same data that would be debugged differently, which is the
+multiplicity of \citet{marx2020multiplicity} and
+\citet{brunet2022indeterminacy} at the level of which shortcut is used.
+
+\subsection{An ignored cue receives little attribution}
+\label{sec:ignored}
+
+The first question is the one \citet{zhou2022feature} ask: does attribution
+avoid features the model does not use? Here the unused feature is a second,
+clearly visible cue. I take the 33 models whose reliance on one of the cues
+is below 0.02 (11 that ignore the tint and 22 that ignore the watermark,
+including all 16 control models) and compute the density of attribution on
+the ignored cue, meaning its share of total attribution divided by its share
+of the image area. A value of 1 is what uniform attribution would give.
+
+Every method is below 1 (Table~\ref{tab:methods}, ``Ignored cue''). Grad-CAM
+and Integrated Gradients put almost nothing on the ignored cue (0.02 and
+0.05), and SmoothGrad is the highest at 0.33. In the control conditions,
+where the correct answer is known by construction, the attribution share
+of the tint is at most 0.02 when only the watermark is informative and at
+least 0.97 when only the tint is, except for SmoothGrad, which gives 0.84 to
+0.92 in the second case (diamonds in Figure~\ref{fig:split}). So when a model uses one cue only, all
+seven methods identify it.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig_split.pdf}
+\caption{Attribution share of cue B against the interventional reliance on
+cue B. Each point is one of the 88 models. A method that divides credit the
+way the model does lies on the dashed diagonal. MAE is the mean absolute
+distance from the diagonal.}
+\label{fig:split}
+\end{figure*}
+
+\begin{table}[t]
+\caption{Attr\% per cue against the rest of the image (mean over 8 seeds):
+share of attribution in region A (watermark), in region B (tint) and
+elsewhere. $\rho_B$ is the measured reliance on B.}
+\label{tab:percue}
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\vskip 0.08in
+\input{tables/tab_percue.tex}
+\end{table}
+
+\subsection{The split is miscalibrated when both cues are used}
+\label{sec:split}
+
+Figure~\ref{fig:split} plots the attribution share of the tint against the
+measured reliance for all 88 models, and Table~\ref{tab:methods} summarizes
+it. Every method is monotone: the Spearman correlation between $s_B$ and
+$\rho_B$ is at least 0.98. If the task is to rank models by how much they
+use a cue, any of the seven methods will do.
+
+The values are a different matter. For Gradient, Gradient $\times$ Input,
+Integrated Gradients and GradientSHAP the points form a flat shelf: the
+attribution share of the tint stays below 0.45 (0.31 on average for
+Gradient, 0.25 for Integrated Gradients) while the reliance goes from 0.2 to
+0.8, and it catches up only when the watermark is
+almost unused. In the mixed regime these methods under-credit the tint by
+0.17 to 0.24 on average. SmoothGrad is better ($-0.12$) but has the same
+sign. At $r=8$, for example, the models rely on the tint for 0.71 of the
+margin and the tint wins 99\% of cue conflicts, yet Integrated Gradients
+gives it a share of 0.33 and Gradient 0.39. A reader of those maps would
+conclude that the watermark is the main shortcut.
+
+The ``dominant cue'' column counts this error. Among the 77 models with a
+clear preference, the four methods above name the wrong cue for 18\% to
+21\% of models, and SmoothGrad for 6\%. Occlusion is never wrong and
+Grad-CAM is wrong for 4\%. Occlusion has the lowest error overall (MAE
+0.033), followed by Grad-CAM (0.059); both err slightly in the other
+direction and over-credit the tint. Figure~\ref{fig:maps} shows example maps
+for three models.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig_maps.pdf}
+\caption{Attribution maps for one test image from three models (seed 0 at
+$r=1$, $4$ and $32$), each scaled to its own maximum. The number under a map
+is the method's attribution share of cue B over the 256 explained images, to
+be compared with the model's reliance on the left.}
+\label{fig:maps}
+\end{figure*}
+
+\subsection{Why the gradient methods under-credit the tint}
+\label{sec:why}
+
+One explanation can be tested with the data at hand. A gradient measures the
+change in the output per unit change of a pixel, and reliance measures the
+effect of the cue's actual swing, which is twice its amplitude. In the mixed
+regime the watermark has the smaller amplitude ($\aA<\aB$), so for equal
+reliance the model must be more sensitive per unit change in region A, and
+gradient mass concentrates there. To first order the effect of a cue is its
+attribution mass times its amplitude, which suggests the corrected share
+$r M_B/(M_A+r M_B)$.
+
+The last column of Table~\ref{tab:methods} applies this correction. It
+removes most of the error for Integrated Gradients (MAE from 0.136 to 0.041)
+and GradientSHAP (0.127 to 0.065). For Gradient and Gradient $\times$ Input
+it helps less (0.119 to 0.092 and 0.123 to 0.089) and overshoots: the bias
+in the mixed regime changes sign, from $-0.17$ to $+0.16$. For Occlusion and
+Grad-CAM, which were accurate to begin with, it makes things worse. So
+sensitivity per unit change explains a large part of the shelf, but not all
+of it, and the correction needs the cue amplitudes, which a practitioner
+does not have.
+
+Integrated Gradients and GradientSHAP need the correction even though both
+multiply gradients by an input difference, because that difference is taken
+to a black baseline or to another image and is dominated by image content,
+not by the cue. Taking absolute values per pixel before summing over a
+region, as in \citet{zhou2022feature}, may add to this by preventing the
+cancellation that completeness relies on; I did not test signed aggregation.
+
+\subsection{Attr\% per cue, and why the union does not show the problem}
+\label{sec:union}
+
+Table~\ref{tab:percue} gives Attr\% for each cue separately and for the
+rest of the image, at two ratios where both cues are in use. At $r=4$ the
+models rely a little more on the watermark ($\rho_B=0.42$), and the five
+gradient methods put between two and four times as much attribution on it as
+on the tint (0.32 against 0.09 for Integrated Gradients), while Occlusion gives
+the two cues the same amount and Grad-CAM slightly more to the tint. At $r=8$ the models rely
+mostly on the tint ($\rho_B=0.71$), and Gradient, Gradient $\times$ Input,
+Integrated Gradients and GradientSHAP still give the watermark more. The
+table also shows where the remaining attribution goes: for the gradient
+methods 60\% to 80\% of it lies on the rest of the image, which carries no
+label information, as \citet{zhou2022feature} found with a single cue.
+
+Summed over the two regions, as in \citet{zhou2022feature}, the
+methods reach an Attr\% between 0.22 and 0.63 (Table~\ref{tab:methods}),
+well above the uniform level of 0.125 and well below 1, which matches the
+picture in the original paper. This number is nearly constant across the
+ratio sweep (for Gradient it stays between 0.23 and 0.35) while the split
+error varies widely. It also orders methods differently. Integrated
+Gradients has a higher union Attr\% than Gradient (0.36 against 0.29) and
+the worst split of all methods, and SmoothGrad has the lowest union Attr\%
+and the best split among the pixel-level gradient methods. A benchmark with
+redundant cues should report the split in addition to the union.
+
+\section{Discussion}
+
+\textbf{What this means for debugging.} If a saliency map shows two hot
+spots, the experiments support a limited reading. A region with no
+attribution is probably unused, and a model with more attribution on a cue
+than another model probably uses it more. The relative brightness of the
+two spots within one map is not a reliable estimate of how much the model
+depends on each, at least for the pixel-level gradient methods. When the
+candidate regions are known, the direct test is cheap: flipping or
+restoring each cue takes four forward passes per image and gave the
+reference used throughout this paper. This agrees with \citet{bilodeau2024impossibility}, who show
+that repeated model evaluations can beat attribution for concrete end
+tasks. Occlusion did best here for the same reason: it is itself a
+small intervention.
+
+\textbf{Limitations.} The study uses one small architecture trained from
+scratch, $32\times32$ images, and two hand-made cues at fixed positions.
+The relative strength of the cues is varied by weakening the watermark, so
+the mixed regime always has $\aA<\aB$, and cue type and amplitude are not
+separated; a sweep that also varies $\aB$, or swaps the cue types between
+the two regions, would do that. The reference $\rho_B$ is one definition of
+reliance. It flips cues to their other in-distribution value, and three of
+the four cue combinations it evaluates never occur in training because the
+cues always agree there. Other baselines would give other numbers, as
+\citet{kumar2020problems} discuss for Shapley values generally; the ranking
+of methods is unlikely to change, but I did not verify it. Cues that
+overlap spatially, where a region-based split is undefined, and the text
+version with two article words are left open.
+
+\section{Conclusion}
+
+Planting two redundant cues in relabeled data turns a yes-or-no question
+about attribution (does it find the cue?) into a quantitative one (does it
+divide credit the way the model does?). In this setting attribution methods
+pass the first question and several fail the second. Gradient-based maps
+compress the split between a watermark and a tint towards a constant, and
+the union Attr\% metric cannot see it. Since the interventions that expose
+the failure are cheap whenever the candidate cues are known, they are the
+better tool for deciding which shortcut to remove.
+
+\section*{Impact Statement}
+This project evaluates explanation methods on synthetic data, with the aim
+of making clearer when saliency maps can be trusted for auditing models. I
+do not see societal consequences that need to be highlighted here.
+
+\section*{Acknowledgements}
+This project grew out of my DSC 291 presentation of
+\citet{zhou2022feature} and the course's list of project ideas.
+
+\bibliography{references}
+\bibliographystyle{icml2024}
+
+\end{document}

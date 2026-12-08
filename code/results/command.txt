@@ -1,0 +1,1 @@
+python run_experiments.py --data-root data --out results   # defaults: --amp-b 0.2 --ratios 1 2 2.83 4 5.66 8 11.3 16 32 --control-ratio 4 --seeds 0..7 --n-train 10000 --n-test 2000 --n-attr 256 --epochs 8
