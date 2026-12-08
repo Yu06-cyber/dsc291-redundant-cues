@@ -20,6 +20,20 @@ attribution between the two cues in the same way.
 | [`code/`](code) | Code for the experiments, the figures and the tables. |
 | [`code/results/`](code/results) | Saved results the paper was built from: one JSON and one NPZ file per trained model (88 models), the training logs and `summary.json`. |
 
+## Data
+
+The experiments use [CIFAR-10](https://www.cs.toronto.edu/~kriz/cifar.html)
+(Krizhevsky, 2009), a public dataset. It is not stored in this repository:
+`run_experiments.py` downloads the official binary archive,
+<https://www.cs.toronto.edu/~kriz/cifar-10-binary.tar.gz> (about 170 MB), and
+checks its md5 sum. A fixed random subset of 10,000 training images and 2,000
+test images is used. The original class labels are discarded; labels are
+reassigned at random and the two cues are planted by `code/cues.py`.
+
+The data produced by the experiments are in
+[`code/results/`](code/results): one JSON and one NPZ file for each of the 88
+trained models, the training logs and `summary.json`.
+
 ## Reproducing the results
 
 See [`code/README.md`](code/README.md). In short:
@@ -32,5 +46,4 @@ python make_figures.py --out results --paper ../paper --example-ratio 4   # figu
 ```
 
 The saved run files are included, so the second command alone regenerates
-every figure and table in the paper. CIFAR-10 is not included;
-`run_experiments.py` downloads it on first use.
+every figure and table in the paper.
